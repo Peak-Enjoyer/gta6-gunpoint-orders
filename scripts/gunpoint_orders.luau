@@ -1,4 +1,4 @@
--- Gunpoint Orders 1.0: aim a gun at somebody and tell them what to do.
+-- Gunpoint Orders 1.1: aim a gun at somebody and tell them what to do.
 -- For LMB 0.9.1 + VISE 1.2.1 (game build 1.0.2.1). Offline story mode only.
 --
 -- While you aim at somebody on foot:
@@ -190,6 +190,43 @@ end
 local THEIR_KINDS = flatten(Data.LINES)
 local MY_KINDS = flatten(Data.MY_LINES)
 local PROBES_PER_TICK = 10
+local WIDE_PER_TICK = 80
+
+-- Lines found earlier with the wide search (see Data.WIDE_MINE), by who said them.
+local function add_found(kinds, names, means)
+    local known = {}
+    for _, kind in ipairs(kinds) do
+        known[kind[1]] = true
+    end
+    for _, name in ipairs(names) do
+        local hash = speech_hash(name)
+        if not known[hash] then
+            for _, entry in ipairs(means) do
+                local fits = false
+                for _, word in ipairs(entry[2]) do
+                    fits = fits or string.find(name, word, 1, true) ~= nil
+                end
+                if fits then
+                    known[hash] = true
+                    kinds[#kinds + 1] = { hash, entry[1], name }
+                    break
+                end
+            end
+        end
+    end
+end
+
+local function saved_names(who)
+    local names = vise.storage.get("found_" .. who)
+    return type(names) == "table" and names or nil
+end
+
+for _, who in ipairs({ "jason", "lucia" }) do
+    add_found(MY_KINDS, saved_names(who) or {}, Data.MEANS_MINE)
+end
+for _, who in ipairs({ "m", "f" }) do
+    add_found(THEIR_KINDS, saved_names(who) or {}, Data.MEANS_THEIRS)
+end
 
 local function new_voice(kinds)
     return { kinds = kinds, asked = 0, has = {}, names = {}, misses = {}, recent = {}, quiet_until = 0 }
@@ -204,6 +241,7 @@ local function learn_voice(ped, voice, who)
         voice.asked += 1
         local kind = voice.kinds[voice.asked]
         if kind == nil then
+            voice.asked = #voice.kinds
             break
         end
         if call("AUDIO::DOES_CONTEXT_EXIST_FOR_THIS_PED", "h,u32,b->b", ped, kind[1], false) == true then
@@ -237,6 +275,61 @@ local function voice_of(ped)
         voice_count += 1
     end
     return voices[ped]
+end
+
+-- One wide search at a time, a few names per frame.
+local search = nil
+
+local function start_search(who, ped, words)
+    if search == nil and saved_names(who) == nil then
+        search = { who = who, ped = ped, words = words, at = { 1, 1, 1 }, found = {}, asked = 0 }
+        note("looking for more lines: " .. who)
+    end
+end
+
+local function run_search()
+    local s = search
+    if s == nil then
+        return
+    elseif not exists(s.ped) then
+        search = nil -- gone before the end: starts again with somebody else
+        return
+    end
+    for _ = 1, WIDE_PER_TICK do
+        local a = s.words[1][s.at[1]]
+        if a == nil then
+            vise.storage.set("found_" .. s.who, s.found)
+            note(s.who .. ": " .. #s.found .. " lines out of " .. s.asked .. " names")
+            for i = 1, #s.found, 6 do
+                note("  " .. table.concat(s.found, " ", i, math.min(i + 5, #s.found)))
+            end
+            local mine = s.who == "jason" or s.who == "lucia"
+            add_found(mine and MY_KINDS or THEIR_KINDS, s.found, mine and Data.MEANS_MINE or Data.MEANS_THEIRS)
+            search = nil
+            return
+        end
+        local name = a
+        for i = 2, 3 do
+            local word = s.words[i][s.at[i]]
+            if word ~= "" then
+                name = name .. "_" .. word
+            end
+        end
+        s.asked += 1
+        if #s.found < 150
+            and call("AUDIO::DOES_CONTEXT_EXIST_FOR_THIS_PED", "h,u32,b->b", s.ped, speech_hash(name), false) == true then
+            table.insert(s.found, name)
+        end
+        s.at[3] += 1
+        if s.words[3][s.at[3]] == nil then
+            s.at[3] = 1
+            s.at[2] += 1
+            if s.words[2][s.at[2]] == nil then
+                s.at[2] = 1
+                s.at[1] += 1
+            end
+        end
+    end
 end
 
 local speech = buffer.create(128)
@@ -501,7 +594,7 @@ local function idle_begging(r)
     if r.pleaded then
         r.pleaded = false
         idle_on_knees(r)
-        r.idle_at = math.min(r.idle_at, clock + 2.5 + math.random() * 2.5)
+        r.idle_at = clock + 9 + math.random() * 6
         return
     end
     if anim("has_dict_loaded", Data.BEG[1]) ~= true then
@@ -523,7 +616,27 @@ end
 -- Poses
 ---------------------------------------------------------------------------
 
-local function hands_step(r)
+local hands_step
+
+-- Ducks away for a moment and goes back to the pose.
+local function flinch(r)
+    if r.steps ~= nil or r.leaving or clock < (r.flinch_at or 0) then
+        return
+    end
+    r.flinch_at = clock + 5
+    if r.posture == "knees" then
+        r.pleaded = true
+        start(r, r.pose, "knees", { once(Data.FLINCH_ON_KNEES) }, r.idle)
+    elseif r.posture == "standing" and r.pose == "hands" then
+        start(r, "hands", "standing", { once(Data.FLINCH_STANDING), hands_step(r) }, nil)
+    end
+end
+
+local function add_fear(r, amount)
+    r.fear = math.clamp(r.fear + amount, 0, 100)
+end
+
+hands_step = function(r)
     return {
         run = function()
             r.playing = nil
@@ -705,6 +818,7 @@ release = function(r, how)
         return
     end
     r.leaving = true
+    r.pending = nil
     r.leave_by = clock + 12
     if r.quiet then
         r.quiet = false
@@ -725,7 +839,8 @@ local function take(ped, sex)
     local r = {
         ped = ped, sex = sex, pose = "none", posture = "standing",
         armed = armed(ped), health = call("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 0,
-        aimed_at = clock, voice = voice_of(ped), next_line = clock + 0.6, next_check = 0,
+        aimed_at = clock, voice = voice_of(ped), next_line = math.huge, next_check = 0,
+        fear = math.random(40, 70), said = 0,
     }
     people[ped] = r
     hold_events(ped, true)
@@ -756,10 +871,10 @@ local function moods_of(r)
     local mood = MOODS[r.pose] or "scared"
     if r.say_next ~= nil then
         mood, r.say_next = r.say_next, nil
-    elseif r.pose == "beg" and math.random() < 0.3 then
-        mood = "cry"
-    elseif r.pose ~= "leaving" and math.random() < 0.25 then
-        mood = pick({ "beg", "scared", "surrender" })
+    elseif r.pose ~= "leaving" and r.fear > 75 then
+        mood = pick({ "beg", "beg", "cry", "scared" })
+    elseif r.pose ~= "leaving" and r.pose ~= "beg" and r.said > 0 then
+        mood = pick({ "scared", "surrender", "beg" })
     end
     local moods = { mood }
     for _, other in ipairs(Data.INSTEAD[mood] or {}) do
@@ -777,6 +892,9 @@ local ORDERS = {
     { id = "knees", label = "On your knees", mine = "knees", run = pose_knees },
     { id = "beg", label = "Beg for your life", mine = "threat", run = pose_beg },
     { id = "down", label = "Lie face down", mine = "down", run = pose_down },
+    { id = "threaten", label = "Threaten them", mine = "threat", keeps_pose = true,
+      run = function(r) add_fear(r, 30); flinch(r); r.say_next = r.fear > 60 and "beg" or "scared" end,
+      when = function(r) return r ~= nil and r.posture ~= "ground" and r.posture ~= "walking" end },
     { id = "turn", label = "Turn around", mine = "hands", run = pose_turn,
       when = function(r) return r == nil or r.posture ~= "ground" end },
     { id = "ahead", label = "Walk ahead of me", mine = "walk", run = function(r) pose_walk(r, true) end },
@@ -814,7 +932,7 @@ end
 
 local function give_order(ped, sex, order)
     local r = people[ped]
-    if r ~= nil and r.leaving then
+    if r ~= nil and (r.leaving or r.pending ~= nil) then
         return
     end
     i_say(order.mine)
@@ -841,12 +959,42 @@ local function give_order(ped, sex, order)
             pose_hands(r)
         end
     else
-        note("order " .. order.id .. " from " .. r.pose)
+        note("order " .. order.id .. " from " .. r.pose .. ", fear " .. math.floor(r.fear))
     end
     r.aimed_at = clock
+    add_fear(r, 10)
+    -- They need a moment to take in what you said, then they do it.
+    r.pending, r.pending_at = order, clock + 0.35 + math.random() * 0.55
+    r.next_line = math.huge
+end
+
+local function carry_out(r)
+    local order = r.pending
+    if order == nil or clock < r.pending_at then
+        return
+    end
+    r.pending = nil
     r.say_next = order.says
-    r.next_line = clock + 0.7 + math.random() * 0.5
+    r.next_line = clock + 0.6 + math.random() * 0.8
     order.run(r)
+end
+
+local floor_until = 0 -- one person talks at a time
+
+-- One answer to an order, then only now and then something more.
+local function speak_up(r)
+    if not settings.voices or r.quiet or clock < r.next_line or r.voice.asked < #r.voice.kinds then
+        return
+    end
+    if clock < floor_until or (me ~= nil and talking(me)) then
+        r.next_line = clock + 0.4
+        return
+    end
+    if say(r.ped, r.voice, moods_of(r), me) then
+        r.said += 1
+        floor_until = clock + 2.5
+    end
+    r.next_line = clock + 9 + math.random() * 7 + math.min(r.said, 4) * 2
 end
 
 -- The next order when the button is only tapped.
@@ -1113,6 +1261,11 @@ local function draw_hint()
     local w = order_button(x, y, 24)
     Draw.text(next_order(r).label, x + w + 9, y + 2, { size = 19, face = "bold", color = WHITE, shadow = true })
     Draw.text("Hold for more", x + w + 9, y + 24, { size = 15, face = "bold", color = SOFT, shadow = true })
+    if r ~= nil then
+        -- How afraid they are: when it runs out, they run.
+        Draw.rect(x + w + 9, y + 46, 110, 5, { 0, 0, 0, 0.5 })
+        Draw.rect(x + w + 9, y + 46, 110 * r.fear / 100, 5, COLORS.pink)
+    end
 end
 
 UI.hud(function()
@@ -1240,8 +1393,19 @@ local function look_after(r)
     if clock >= r.next_check then
         r.next_check = clock + 0.2
         local health = call("ENTITY::GET_ENTITY_HEALTH", "h->i32", r.ped) or r.health
-        if health < r.health or call("PED::IS_PED_RAGDOLL", "h->b", r.ped) == true or in_vehicle(r.ped) then
-            note("let go: hurt or knocked over")
+        -- Only really on the ground when seen twice in a row: a stumble does not count.
+        r.fallen = call("PED::IS_PED_RAGDOLL", "h->b", r.ped) == true and (r.fallen or 0) + 1 or 0
+        local why = nil
+        if health < r.health then
+            why = "lost health, " .. r.health .. " to " .. health
+        elseif r.fallen >= 2 then
+            why = "knocked over"
+        elseif in_vehicle(r.ped) then
+            why = "in a vehicle"
+        end
+        if why ~= nil then
+            note("let go in pose " .. r.pose .. ": " .. why
+                .. (call("PED::IS_PED_SHOOTING", "h->b", me) == true and " (you are shooting)" or ""))
             release(r, "now")
             return
         end
@@ -1253,6 +1417,13 @@ local function look_after(r)
         end
         if aiming and far <= ORDER_RANGE then
             r.aimed_at = clock
+            add_fear(r, far < 5 and 0.8 or 0.2)
+        else
+            add_fear(r, -0.6)
+        end
+        if r.fear < 15 and not r.stay and not r.leaving and not settings.always_obey then
+            note("not afraid any more")
+            release(r, "run")
         end
         if not r.stay and not r.leaving and clock - r.aimed_at > settings.hold then
             release(r, "run")
@@ -1267,19 +1438,18 @@ local function look_after(r)
         r.armed = armed(r.ped)
         note("weapon dropped: " .. tostring(not r.armed))
     end
+    carry_out(r)
+    if people[r.ped] ~= r then
+        return
+    end
     run_steps(r)
     if people[r.ped] ~= r then
         return
     end
     run_idle(r)
     learn_voice(r.ped, r.voice, r.sex == "f" and "her" or "his")
-    if check_line(r.ped, r.voice) then
-        r.next_line = clock + 0.1
-    end
-    if settings.voices and not r.quiet and clock >= r.next_line and r.voice.asked >= #r.voice.kinds then
-        say(r.ped, r.voice, moods_of(r), me)
-        r.next_line = clock + 5 + math.random() * 5
-    end
+    check_line(r.ped, r.voice)
+    speak_up(r)
 end
 
 let_everybody_go = function()
@@ -1289,12 +1459,18 @@ let_everybody_go = function()
     menu.open, target = false, nil
 end
 
+-- Who you play, by the number the game gives (the same ones as in VISE's protagonist_switcher).
+local MY_NAMES = { [0x072B3FF4] = "jason", [0xD058819F] = "lucia" }
+local my_model = nil
+local next_shot = 0
+
 local function game_tick()
     me = call("PLAYER::PLAYER_PED_ID", "->h")
     if me == nil or not vise.native.handle_valid(me) then
         me = nil
         return
     end
+    my_model = call("PLAYER::_GET_PLAYER_CHARACTER_HASH", "i32->u32", 0)
     if clock >= next_mission_check then
         next_mission_check = clock + 0.5
         local mission = call("VISE::_IS_MISSION_ACTIVE", "->b") == true
@@ -1320,6 +1496,20 @@ local function game_tick()
     end
     look_at_target()
     buttons()
+    if target ~= nil and search == nil then
+        if settings.my_voice and MY_NAMES[my_model] ~= nil then
+            start_search(MY_NAMES[my_model], me, Data.WIDE_MINE)
+        end
+        start_search(target_sex, target, Data.WIDE_THEIRS)
+    end
+    run_search()
+    if next(people) ~= nil and clock >= next_shot and call("PED::IS_PED_SHOOTING", "h->b", me) == true then
+        next_shot = clock + 1
+        for _, r in pairs(people) do
+            add_fear(r, 35)
+            flinch(r)
+        end
+    end
     for _, r in pairs(table.clone(people)) do
         if people[r.ped] == r then
             look_after(r)

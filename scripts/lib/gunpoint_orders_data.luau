@@ -26,6 +26,12 @@ Data.BEG = { SCARED .. "on_knees@react@timid@high@in_place@fwd",
     { { "react_a", 5.27 }, { "react_b", 5.3 }, { "react_c", 4.77 }, { "react_d", 5.0 },
       { "react_e", 5.03 }, { "react_f", 4.3 }, { "react_g", 4.07 }, { "react_h", 3.57 } } }
 
+-- Ducking away from a threat or a shot.
+Data.FLINCH_STANDING = { SCARED .. "on_foot@flinch",
+    { { "flinch_a", 2.9 }, { "flinch_b", 2.9 }, { "flinch_c", 2.9 }, { "flinch_d", 2.9 }, { "flinch_e", 2.9 } } }
+Data.FLINCH_ON_KNEES = { SCARED .. "on_knees@flinch",
+    { { "flinch_a", 2.8 }, { "flinch_b", 2.9 }, { "flinch_c", 2.9 }, { "flinch_d", 2.83 }, { "flinch_e", 2.9 } } }
+
 Data.MONEY_STANDING = { ROBBERY .. "default_01@rh@stand@pocket", { { "front_0", 5.8 } } }
 Data.MONEY_ON_KNEES = { ROBBERY .. "default_01@rh@knees@pocket", { { "front_0", 4.53 } } }
 
@@ -129,6 +135,58 @@ Data.MY_LINES = {
     quiet = { "shut_up", "stop_that", "quit_it" },
     money = { "rob", "demand_money", "robbery_demand", "give_me_the_money", "robbery_demand_money" },
     go = { "get_out", "move_along", "stop_that" },
+}
+
+---------------------------------------------------------------------------
+-- Looking for more lines
+--
+-- The names of most lines are not known. Once for Jason, once for Lucia and once for a man and a
+-- woman in the street, the mod asks the game about every name made of these words (first, first +
+-- second, first + second + third) and remembers the ones that exist. Nothing is played for this.
+---------------------------------------------------------------------------
+
+local LAST = { "", "high", "med", "low", "male", "female", "again" }
+
+Data.WIDE_MINE = {
+    { "rob", "robbery", "mug", "mugging", "holdup", "hold_up", "stickup", "stick_up", "threaten", "threat",
+      "intimidate", "intimidation", "gun", "gunpoint", "aim", "hostage", "command", "order", "demand", "interrogate",
+      "antagonize", "antagonise", "provoke", "taunt", "warn", "warning", "confront", "crowd_control", "combat", "shop_rob" },
+    { "", "threaten", "threat", "start", "begin", "demand", "demand_money", "hurry", "hurry_up", "repeat", "nag", "idle",
+      "money", "give_money", "wallet", "register", "safe", "bag", "hands_up", "hands", "get_down", "down", "knees",
+      "on_knees", "kneel", "ground", "beg", "shut_up", "quiet", "dont_move", "stay", "stay_down", "stay_back", "get_back",
+      "walk", "move", "turn_around", "drop_weapon", "drop_gun", "resist", "refuse", "comply", "success", "done", "finish",
+      "leave", "thanks", "fail", "warning", "last_warning", "final_warning", "kill", "shoot", "insult", "response", "reply",
+      "victim", "ped", "driver", "clerk", "group", "aim", "melee", "command", "greet", "first" },
+    LAST,
+}
+
+Data.WIDE_THEIRS = {
+    { "plead", "beg", "gun", "gunpoint", "rob", "robbed", "robbery", "mugged", "mugging", "intimidated", "intimidate",
+      "threatened", "threaten", "victim", "hostage", "surrender", "comply", "cower", "frightened", "scared", "panic", "cry",
+      "sob", "whimper", "fear", "generic", "vocal_fx", "aimed_at", "hands_up", "holdup" },
+    { "", "plead", "beg", "beg_for_life", "mercy", "for_life", "cry", "sob", "whimper", "scream", "gasp", "scared",
+      "frightened", "terrified", "panic", "shocked", "surrender", "hands_up", "comply", "obey", "refuse", "resist", "defy",
+      "give_money", "money", "wallet", "take_it", "handover", "no_money", "run", "flee", "leave", "let_go", "released",
+      "thanks", "response", "reply", "react", "reaction", "start", "idle", "loop", "kneel", "knees", "ground", "cower",
+      "help", "stop", "dont_shoot", "dont_kill", "please", "kids", "family", "threatened", "robbed", "insult", "fight",
+      "cool", "calm", "victim", "hostage", "nervous", "whisper" },
+    LAST,
+}
+
+-- What a found line is used for: the first entry with a word that is in its name.
+Data.MEANS_MINE = {
+    { "hands", { "hands" } }, { "knees", { "knee", "get_down", "ground", "_down" } }, { "weapon", { "drop" } },
+    { "money", { "money", "wallet", "register", "safe", "bag", "demand" } }, { "quiet", { "quiet", "shut" } },
+    { "walk", { "walk", "move" } }, { "go", { "thanks", "leave", "done", "finish", "success" } }, { "threat", { "" } },
+}
+Data.MEANS_THEIRS = {
+    { "beg", { "beg", "plead", "mercy", "life", "please", "dont_", "kids", "family" } },
+    { "cry", { "cry", "sob", "whimper" } },
+    { "robbed", { "money", "wallet", "take_it", "handover", "robbed" } },
+    { "leaving", { "run", "flee", "leave", "let_go", "released", "thanks" } },
+    { "fight", { "refuse", "resist", "defy", "insult", "fight" } },
+    { "surrender", { "surrender", "hands_up", "comply", "obey", "cool", "calm" } },
+    { "scared", { "scare", "fright", "terrif", "panic", "cower", "fear", "nervous", "threat", "intimid", "gun", "hostage", "victim", "scream", "gasp" } },
 }
 
 return Data
