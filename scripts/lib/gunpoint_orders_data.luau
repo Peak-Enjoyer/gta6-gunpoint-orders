@@ -120,21 +120,22 @@ Data.INSTEAD = {
     fight = { "shocked" },
 }
 
--- What Jason or Lucia says with an order, when their voice has it.
+-- What Jason or Lucia says with an order, when their voice has it. The first names of each kind were
+-- found in Jason's own voice in the running game on 2026-12-31.
 Data.MY_LINES = {
-    threat = {
-        "last_warning", "final_warning", "challenge_threaten", "challenge_threaten_support", -- files
-        "threaten", "intimidate", "threaten_gun", "gunpoint_threaten", "rob_threaten", "robbery_threaten",
-        0x7544FF0B, 0xA2BF3AD2, -- taunt and insult: both heard in the game by VISE's authors
-    },
-    hands = { "show_me_your_hands_combat", "hold_it", "hold_up", "dont_move_high", "hands_up_order", "stick_up" },
-    knees = { "get_on_the_ground_combat", "get_down_high", "get_down", "on_your_knees" },
-    down = { "get_on_the_ground_combat", "get_down_high", "stay_down", "get_down" },
-    weapon = { "drop_the_weapon_low", "drop_the_weapon_high", "drop_the_weapon_snap", "drop_the_gun_final_warning" },
-    walk = { "keep_moving", "move_along", "keep_going", "move_up" },
-    quiet = { "shut_up", "stop_that", "quit_it" },
-    money = { "rob", "demand_money", "robbery_demand", "give_me_the_money", "robbery_demand_money" },
-    go = { "get_out", "move_along", "stop_that" },
+    threat = { "gun_threat", "intimidation_threaten", "hostage_threaten", "rob_threaten",
+        "last_warning", "final_warning", "challenge_threaten", "threaten", "intimidate" },
+    -- About a register and all the money: only for people who work in a shop.
+    shop = { "rob_start", "rob_start_low" },
+    hands = { "show_me_your_hands_combat", "hold_it", "hold_up", "dont_move_high" },
+    knees = { "hostage_get_down", "get_on_the_ground_combat", "get_down_high", "get_down" },
+    again = { "hostage_get_down_again", "gun_threat", "intimidation_threaten", "hostage_threaten", "rob_threaten" },
+    down = { "hostage_get_down", "get_on_the_ground_combat", "stay_down", "get_down" },
+    weapon = { "gun_threat", "drop_the_weapon_low", "drop_the_weapon_high", "drop_the_gun_final_warning" },
+    walk = { "move_up", "keep_moving", "move_along", "keep_going" },
+    quiet = { "hostage_shut_up", "warn_shut_up", "hostage_calm", "shut_up", "stop_that", "quit_it" },
+    money = { "rob_threaten", "demand_money", "give_money" },
+    go = { "get_out", "move_along" },
 }
 
 ---------------------------------------------------------------------------
@@ -160,6 +161,22 @@ Data.WIDE_MINE = {
     LAST,
 }
 
+-- A second round for the words of an order itself.
+Data.WIDE_ORDERS = {
+    { "hostage", "warn", "intimidation", "gun", "kidnap", "captive", "prisoner", "escort", "arrest", "carjack", "jack",
+      "stop", "freeze", "get", "dont", "hands", "stay", "shut", "move", "keep", "turn", "drop", "give", "kneel", "down",
+      "back", "follow", "come", "go", "let", "run", "calm", "look", "melee", "chase", "ped", "victim", "enemy", "civilian",
+      "bystander", "witness" },
+    { "", "down", "up", "back", "away", "around", "over", "here", "out", "off", "still", "there", "quiet", "moving", "walking",
+      "running", "talking", "screaming", "move", "go", "stop", "wait", "follow", "come", "come_here", "turn_around", "kneel",
+      "knees", "on_knees", "on_your_knees", "on_ground", "on_the_ground", "hands_up", "hands_behind_head", "face_down",
+      "lie_down", "beg", "freeze", "calm", "calm_down", "dont_move", "dont_run", "dont_scream", "stay_calm", "stay_quiet",
+      "stay_down", "stay_there", "stay_put", "release", "let_go", "leave", "get_lost", "go_away", "run_away", "drop_it",
+      "drop_gun", "drop_weapon", "weapon", "gun", "money", "wallet", "phone", "threat", "threaten", "warning", "warn", "kill",
+      "shoot", "escape", "resist", "struggle", "comply", "idle", "start", "nag", "command", "order", "instruct", "instruction" },
+    LAST,
+}
+
 Data.WIDE_THEIRS = {
     { "plead", "beg", "gun", "gunpoint", "rob", "robbed", "robbery", "mugged", "mugging", "intimidated", "intimidate",
       "threatened", "threaten", "victim", "hostage", "surrender", "comply", "cower", "frightened", "scared", "panic", "cry",
@@ -175,6 +192,7 @@ Data.WIDE_THEIRS = {
 
 -- What a found line is used for: the first entry with a word that is in its name.
 Data.MEANS_MINE = {
+    { "shop", { "rob_", "register", "safe", "clerk", "shop" } },
     { "hands", { "hands" } }, { "knees", { "knee", "get_down", "ground", "_down" } }, { "weapon", { "drop" } },
     { "money", { "money", "wallet", "register", "safe", "bag", "demand" } }, { "quiet", { "quiet", "shut" } },
     { "walk", { "walk", "move" } }, { "go", { "thanks", "leave", "done", "finish", "success" } }, { "threat", { "" } },

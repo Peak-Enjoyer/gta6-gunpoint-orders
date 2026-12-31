@@ -1,8 +1,9 @@
--- Gunpoint Orders 1.1: aim a gun at somebody and tell them what to do.
+-- Gunpoint Orders 1.2: aim a gun at somebody and tell them what to do.
 -- For LMB 0.9.1 + VISE 1.2.1 (game build 1.0.2.1). Offline story mode only.
 --
 -- While you aim at somebody on foot:
---   tap T (controller: D-pad up)    hands up, then on their knees, then begging
+--   tap T (controller: D-pad up)    intimidate: you tell them to get down, their hands go up, they
+--                                   drop to their knees and beg. Tap again to threaten them again.
 --   hold T (controller: D-pad up)   a small menu with every order
 -- Settings are in IVY (F6), below Clothes, and in the shared Mods list (F7).
 --
@@ -21,6 +22,7 @@ local MOST_PEOPLE = 5       -- people under control at once
 local ORDER_RANGE = 25.0    -- how far away you can give an order (metres)
 local LEAVE_RANGE = 60.0    -- further away than this, people are let go
 local HOLD_SECONDS = 0.28   -- a longer press opens the menu
+local REAL_HIT = 5          -- health lost at once that counts as being hit; less is an old wound bleeding
 local KEEP_TARGET = 0.7     -- the target stays this long after the crosshair slips off
 local VERBOSE = true        -- writes what happens to vise.log, for testing
 
@@ -36,7 +38,7 @@ local PAD_WORDS = { "D-pad up", "D-pad down", "D-pad left", "D-pad right" }
 
 local settings = {
     on = true,
-    always_obey = false,
+    always_obey = true,
     obey = 80,      -- percent
     hold = 10,      -- seconds a pose stays after you stop aiming
     voices = true,
@@ -74,6 +76,12 @@ settings.hold = math.clamp(settings.hold, 0, 60)
 local function set(name, value)
     settings[name] = value
     vise.storage.set(name, value)
+end
+
+-- Since 1.2 people simply do what you say. Switched on once; after that it is your choice.
+if vise.storage.get("simple") ~= true then
+    set("always_obey", true)
+    vise.storage.set("simple", true)
 end
 
 ---------------------------------------------------------------------------
@@ -221,7 +229,7 @@ local function saved_names(who)
     return type(names) == "table" and names or nil
 end
 
-for _, who in ipairs({ "jason", "lucia" }) do
+for _, who in ipairs({ "jason", "lucia", "jason2", "lucia2" }) do
     add_found(MY_KINDS, saved_names(who) or {}, Data.MEANS_MINE)
 end
 for _, who in ipairs({ "m", "f" }) do
@@ -303,7 +311,7 @@ local function run_search()
             for i = 1, #s.found, 6 do
                 note("  " .. table.concat(s.found, " ", i, math.min(i + 5, #s.found)))
             end
-            local mine = s.who == "jason" or s.who == "lucia"
+            local mine = #s.who > 1 -- "m" and "f" are people in the street
             add_found(mine and MY_KINDS or THEIR_KINDS, s.found, mine and Data.MEANS_MINE or Data.MEANS_THEIRS)
             search = nil
             return
@@ -436,9 +444,25 @@ local me = nil          -- your ped
 local my_voice = nil
 local my_voice_ped = nil
 
-local function i_say(mood)
-    if settings.my_voice and my_voice ~= nil and me ~= nil then
-        say(me, my_voice, { mood, "threat" }, nil)
+local my_next, my_next_until = nil, 0
+
+-- Your line with an order. Still busy with the last one: it comes right after, or not at all when
+-- that takes too long.
+local function i_say(mood, to)
+    if (mood == "hands" or mood == "money")
+        and People.in_shop(call("ENTITY::GET_ENTITY_MODEL", "h->u64", to)) then
+        mood = "shop"
+    end
+    my_next, my_next_until = mood, clock + 2.5
+end
+
+local function my_turn()
+    if my_next == nil then
+        return
+    elseif not settings.my_voice or my_voice == nil or clock > my_next_until then
+        my_next = nil
+    elseif say(me, my_voice, { my_next, "threat" }, nil) then
+        my_next = nil
     end
 end
 
@@ -632,10 +656,6 @@ local function flinch(r)
     end
 end
 
-local function add_fear(r, amount)
-    r.fear = math.clamp(r.fear + amount, 0, 100)
-end
-
 hands_step = function(r)
     return {
         run = function()
@@ -659,6 +679,19 @@ end
 local function pose_beg(r)
     r.pleaded = false
     start(r, "beg", "knees", steps_to_knees(r), idle_begging)
+end
+
+-- Everything in one go: hands up, down on the knees, begging.
+local function pose_intimidated(r)
+    local steps = {}
+    if r.posture ~= "knees" then
+        steps = steps_up(r)
+        steps[#steps + 1] = hands_step(r)
+        steps[#steps].wait = 0.9 + math.random() * 0.7
+        steps[#steps + 1] = once(Data.TO_KNEES)
+    end
+    r.pleaded = false
+    start(r, "beg", "knees", steps, idle_begging)
 end
 
 local function pose_down(r)
@@ -795,7 +828,7 @@ end
 
 -- how: "run"   they get up and run away
 --      "now"   they run away at once (hurt or knocked over: the game moves them already)
---      "stop"  everything stops at once (a mission starts, the mod is reloaded)
+--      "stop"  everything stops at once (the mod is switched off or reloaded)
 release = function(r, how)
     if people[r.ped] ~= r then
         return
@@ -840,7 +873,7 @@ local function take(ped, sex)
         ped = ped, sex = sex, pose = "none", posture = "standing",
         armed = armed(ped), health = call("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 0,
         aimed_at = clock, voice = voice_of(ped), next_line = math.huge, next_check = 0,
-        fear = math.random(40, 70), said = 0,
+        said = 0,
     }
     people[ped] = r
     hold_events(ped, true)
@@ -871,8 +904,6 @@ local function moods_of(r)
     local mood = MOODS[r.pose] or "scared"
     if r.say_next ~= nil then
         mood, r.say_next = r.say_next, nil
-    elseif r.pose ~= "leaving" and r.fear > 75 then
-        mood = pick({ "beg", "beg", "cry", "scared" })
     elseif r.pose ~= "leaving" and r.pose ~= "beg" and r.said > 0 then
         mood = pick({ "scared", "surrender", "beg" })
     end
@@ -888,13 +919,14 @@ end
 ---------------------------------------------------------------------------
 
 local ORDERS = {
+    { id = "intimidate", label = "Intimidate", mine = "knees", run = pose_intimidated,
+      when = function(r) return r == nil or r.pose ~= "beg" end },
     { id = "hands", label = "Hands up", mine = "hands", run = pose_hands },
     { id = "knees", label = "On your knees", mine = "knees", run = pose_knees },
     { id = "beg", label = "Beg for your life", mine = "threat", run = pose_beg },
     { id = "down", label = "Lie face down", mine = "down", run = pose_down },
-    { id = "threaten", label = "Threaten them", mine = "threat", keeps_pose = true,
-      run = function(r) add_fear(r, 30); flinch(r); r.say_next = r.fear > 60 and "beg" or "scared" end,
-      when = function(r) return r ~= nil and r.posture ~= "ground" and r.posture ~= "walking" end },
+    { id = "threaten", label = "Threaten again", mine = "again", keeps_pose = true, says = "beg", run = flinch,
+      when = function(r) return r ~= nil and r.posture ~= "walking" end },
     { id = "turn", label = "Turn around", mine = "hands", run = pose_turn,
       when = function(r) return r == nil or r.posture ~= "ground" end },
     { id = "ahead", label = "Walk ahead of me", mine = "walk", run = function(r) pose_walk(r, true) end },
@@ -935,7 +967,7 @@ local function give_order(ped, sex, order)
     if r ~= nil and (r.leaving or r.pending ~= nil) then
         return
     end
-    i_say(order.mine)
+    i_say(order.mine, ped)
     if r == nil then
         if count_people() >= MOST_PEOPLE then
             tell("You can't watch more than " .. MOST_PEOPLE .. " people")
@@ -959,10 +991,9 @@ local function give_order(ped, sex, order)
             pose_hands(r)
         end
     else
-        note("order " .. order.id .. " from " .. r.pose .. ", fear " .. math.floor(r.fear))
+        note("order " .. order.id .. " from " .. r.pose)
     end
     r.aimed_at = clock
-    add_fear(r, 10)
     -- They need a moment to take in what you said, then they do it.
     r.pending, r.pending_at = order, clock + 0.35 + math.random() * 0.55
     r.next_line = math.huge
@@ -986,7 +1017,7 @@ local function speak_up(r)
     if not settings.voices or r.quiet or clock < r.next_line or r.voice.asked < #r.voice.kinds then
         return
     end
-    if clock < floor_until or (me ~= nil and talking(me)) then
+    if clock < floor_until or my_next ~= nil or (me ~= nil and talking(me)) then
         r.next_line = clock + 0.4
         return
     end
@@ -999,14 +1030,10 @@ end
 
 -- The next order when the button is only tapped.
 local function next_order(r)
-    if r == nil or r.pose == "none" then
-        return BY_ID.hands
-    elseif r.pose == "hands" then
-        return BY_ID.knees
-    elseif r.pose == "knees" then
-        return BY_ID.beg
+    if r ~= nil and (r.pose == "beg" or r.pose == "down") then
+        return BY_ID.threaten
     end
-    return r.pose == "beg" and BY_ID.hands or BY_ID.knees
+    return BY_ID.intimidate
 end
 
 ---------------------------------------------------------------------------
@@ -1016,8 +1043,6 @@ end
 local aim_out = buffer.create(32)
 local target, target_sex, target_until = nil, nil, 0
 local aiming = false
-local on_mission = false
-local next_mission_check = 0
 
 -- "m" or "f" when this ped may be given orders, else nil.
 local function may_order(ped)
@@ -1027,7 +1052,6 @@ local function may_order(ped)
     local sex = People.sex(call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped))
     if sex == nil
         or call("PED::IS_PED_HUMAN", "h->b", ped) ~= true
-        or call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped) == true
         or call("PED::IS_PED_RAGDOLL", "h->b", ped) == true
         or in_vehicle(ped)
         or distance(me, ped) > ORDER_RANGE then
@@ -1260,12 +1284,6 @@ local function draw_hint()
     local x, y = Draw.width() / 2 + 60, Draw.height() / 2 + 46
     local w = order_button(x, y, 24)
     Draw.text(next_order(r).label, x + w + 9, y + 2, { size = 19, face = "bold", color = WHITE, shadow = true })
-    Draw.text("Hold for more", x + w + 9, y + 24, { size = 15, face = "bold", color = SOFT, shadow = true })
-    if r ~= nil then
-        -- How afraid they are: when it runs out, they run.
-        Draw.rect(x + w + 9, y + 46, 110, 5, { 0, 0, 0, 0.5 })
-        Draw.rect(x + w + 9, y + 46, 110 * r.fear / 100, 5, COLORS.pink)
-    end
 end
 
 UI.hud(function()
@@ -1319,6 +1337,7 @@ function settings_page.open()
     page:open()
 end
 
+UI.mods_pad = nil -- no controller buttons for the Mods list: LB + RB belongs to the weapon wheel
 UI.register("Gunpoint Orders", settings_page, { desc = "Aim at people and tell them what to do." })
 
 ---------------------------------------------------------------------------
@@ -1374,7 +1393,27 @@ local function shared_change(id, dir, around)
     end
 end
 
-for name, fn in pairs({ rows = shared_rows, change = shared_change }) do
+local function shared_title()
+    return "Gunpoint Orders", "Aim at people and tell them what to do", on_off(settings.on)
+end
+
+-- For Melee Moves: lets go of somebody without sending them away. Gives how they are, or nil.
+local function hand_over(hex)
+    for ped, r in pairs(people) do
+        if (string.gsub(ped, ".", function(c) return string.format("%02X", string.byte(c)) end)) == hex then
+            local posture = r.posture
+            people[ped] = nil
+            if r.quiet then
+                call("AUDIO::STOP_PED_SPEAKING", "h,b->", ped, false)
+            end
+            call("PED::SET_PED_KEEP_TASK", "h,b->", ped, false)
+            return posture
+        end
+    end
+    return nil
+end
+
+for name, fn in pairs({ rows = shared_rows, change = shared_change, title = shared_title, hand_over = hand_over }) do
     local ok, problem = pcall(vise.exports.provide, "gunpoint_orders." .. name, fn)
     if not ok then
         log("settings are not shared with IVY: " .. tostring(problem))
@@ -1396,7 +1435,7 @@ local function look_after(r)
         -- Only really on the ground when seen twice in a row: a stumble does not count.
         r.fallen = call("PED::IS_PED_RAGDOLL", "h->b", r.ped) == true and (r.fallen or 0) + 1 or 0
         local why = nil
-        if health < r.health then
+        if health <= r.health - REAL_HIT then
             why = "lost health, " .. r.health .. " to " .. health
         elseif r.fallen >= 2 then
             why = "knocked over"
@@ -1417,13 +1456,6 @@ local function look_after(r)
         end
         if aiming and far <= ORDER_RANGE then
             r.aimed_at = clock
-            add_fear(r, far < 5 and 0.8 or 0.2)
-        else
-            add_fear(r, -0.6)
-        end
-        if r.fear < 15 and not r.stay and not r.leaving and not settings.always_obey then
-            note("not afraid any more")
-            release(r, "run")
         end
         if not r.stay and not r.leaving and clock - r.aimed_at > settings.hold then
             release(r, "run")
@@ -1471,15 +1503,7 @@ local function game_tick()
         return
     end
     my_model = call("PLAYER::_GET_PLAYER_CHARACTER_HASH", "i32->u32", 0)
-    if clock >= next_mission_check then
-        next_mission_check = clock + 0.5
-        local mission = call("VISE::_IS_MISSION_ACTIVE", "->b") == true
-        if mission and not on_mission then
-            let_everybody_go()
-        end
-        on_mission = mission
-    end
-    if not settings.on or on_mission or dead(me) then
+    if not settings.on or dead(me) then
         if next(people) ~= nil or target ~= nil then
             let_everybody_go()
         end
@@ -1493,12 +1517,14 @@ local function game_tick()
     end
     if my_voice ~= nil and my_voice_ped == me then
         check_line(me, my_voice)
+        my_turn()
     end
     look_at_target()
     buttons()
     if target ~= nil and search == nil then
         if settings.my_voice and MY_NAMES[my_model] ~= nil then
             start_search(MY_NAMES[my_model], me, Data.WIDE_MINE)
+            start_search(MY_NAMES[my_model] .. "2", me, Data.WIDE_ORDERS)
         end
         start_search(target_sex, target, Data.WIDE_THEIRS)
     end
@@ -1506,7 +1532,6 @@ local function game_tick()
     if next(people) ~= nil and clock >= next_shot and call("PED::IS_PED_SHOOTING", "h->b", me) == true then
         next_shot = clock + 1
         for _, r in pairs(people) do
-            add_fear(r, 35)
             flinch(r)
         end
     end
